@@ -332,7 +332,12 @@ function DetectionPage() {
       scanForm.set("weight_kg", String(form.get("bb_kg") ?? ""));
       scanForm.set("head_circ_cm", String(form.get("lk_cm") ?? ""));
       scanForm.set("arm_circ_cm", String(form.get("ll_cm") ?? ""));
-      scanForm.set("ai_result", JSON.stringify(prediction));
+      // Gambar hasil AI berupa Base64 hanya untuk visualisasi di frontend.
+      // Jangan simpan original_image/annotated_image ke ai_result karena ukurannya sangat besar.
+      const predictionForStorage: Prediction = { ...prediction };
+      delete predictionForStorage.original_image;
+      delete predictionForStorage.annotated_image;
+      scanForm.set("ai_result", JSON.stringify(predictionForStorage));
       if (image) scanForm.set("photo", image);
 
       const scanResponse = await fetch(apiUrl("/api/user/scans"), {
