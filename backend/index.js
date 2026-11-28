@@ -8,11 +8,41 @@ const { execFileSync } = require('child_process');
 const db = require('./config/db');
 const { verifyToken, checkRole } = require('./middlewares/auth');
 const upload = require('./middlewares/upload');
+const { trainingUpload } = upload;
 require('dotenv').config();
 
 const app = express();
-app.use(cors());
+const allowedOrigins = (process.env.CORS_ORIGINS || 'http://localhost:5173').split(',').map((origin) => origin.trim()).filter(Boolean);
+app.use(cors({
+    origin: (origin, callback) => callback(null, !origin || allowedOrigins.includes(origin)),
+}));
 app.use(express.json());
+
+const loginAttempts = new Map();
+const MAX_LOGIN_ATTEMPTS = 10;
+const LOGIN_LOCK_DURATION_MS = 5 * 60 * 1000;
+
+function loginAttemptKey(req, email) {
+    return `${req.ip}:${email.toLowerCase()}`;
+}
+
+function getLoginLock(key) {
+    const attempt = loginAttempts.get(key);
+    if (!attempt) return null;
+    if (attempt.lockedUntil && attempt.lockedUntil <= Date.now()) {
+        loginAttempts.delete(key);
+        return null;
+    }
+    return attempt;
+}
+
+function recordFailedLogin(key) {
+    const attempt = getLoginLock(key) || { count: 0, lockedUntil: 0 };
+    attempt.count += 1;
+    if (attempt.count >= MAX_LOGIN_ATTEMPTS) attempt.lockedUntil = Date.now() + LOGIN_LOCK_DURATION_MS;
+    loginAttempts.set(key, attempt);
+    return attempt;
+}
 
 const uploadsDirectory = path.join(__dirname, 'uploads');
 const guestUploadsDirectory = path.join(uploadsDirectory, 'guest');
@@ -92,15 +122,35 @@ app.post('/api/auth/register', async (req, res) => {
 });
 
 app.post('/api/auth/login', async (req, res) => {
-    const { email, password } = req.body;
+    const email = String(req.body?.email || '').trim().toLowerCase();
+    const password = String(req.body?.password || '');
+    const attemptKey = loginAttemptKey(req, email);
+    const currentAttempt = getLoginLock(attemptKey);
+    if (currentAttempt?.lockedUntil) {
+        const retryAfterSeconds = Math.ceil((currentAttempt.lockedUntil - Date.now()) / 1000);
+        return res.status(429).json({
+            message: `Terlalu banyak percobaan login. Coba lagi dalam ${Math.ceil(retryAfterSeconds / 60)} menit.`,
+            retry_after_seconds: retryAfterSeconds,
+        });
+    }
+
     try {
         const [users] = await db.query('SELECT * FROM users WHERE email = ?', [email]);
-        if (users.length === 0) return res.status(404).json({ message: 'User tidak ditemukan' });
+        if (users.length === 0) {
+            const attempt = recordFailedLogin(attemptKey);
+            if (attempt.lockedUntil) return res.status(429).json({ message: 'Terlalu banyak percobaan login. Coba lagi dalam 5 menit.', retry_after_seconds: 300 });
+            return res.status(401).json({ message: 'Email atau password terdapat kesalahan.' });
+        }
 
         const user = users[0];
         const isMatch = await bcrypt.compare(password, user.password);
-        if (!isMatch) return res.status(401).json({ message: 'Password salah' });
+        if (!isMatch) {
+            const attempt = recordFailedLogin(attemptKey);
+            if (attempt.lockedUntil) return res.status(429).json({ message: 'Terlalu banyak percobaan login. Coba lagi dalam 5 menit.', retry_after_seconds: 300 });
+            return res.status(401).json({ message: 'Email atau password terdapat kesalahan.' });
+        }
 
+        loginAttempts.delete(attemptKey);
         const token = jwt.sign({ id: user.id, role: user.role }, process.env.JWT_SECRET, { expiresIn: '1d' });
         res.json({ token, role: user.role, name: user.name, id: user.id });
     } catch (err) {
@@ -254,6 +304,14 @@ app.post('/api/user/babies', verifyToken, checkRole(['orang_tua']), async (req, 
 app.post('/api/user/scans', verifyToken, checkRole(['orang_tua']), upload.single('photo'), async (req, res) => {
     const { baby_id, age_months, weight_kg, head_circ_cm, arm_circ_cm } = req.body;
     const photo_url = req.file ? `/uploads/${req.file.filename}` : null;
+
+    const [ownedBabies] = await db.query('SELECT id FROM babies WHERE id = ? AND user_id = ? LIMIT 1', [baby_id, req.user.id]);
+    if (ownedBabies.length === 0) {
+        if (req.file?.filename) {
+            try { fs.unlinkSync(path.join(uploadsDirectory, req.file.filename)); } catch { /* cleanup best effort */ }
+        }
+        return res.status(404).json({ error: 'Profil bayi tidak ditemukan.' });
+    }
     
     // Hasil AI dikirim oleh frontend setelah inference berhasil.
     // Fallback ini menjaga kompatibilitas dengan request lama.
@@ -294,6 +352,9 @@ app.get('/api/user/babies/:baby_id/scans', verifyToken, checkRole(['orang_tua'])
 app.get('/api/regions', verifyToken, checkRole(['volunteer']), async (req, res) => {
     try {
         const parentCode = typeof req.query.parent_code === 'string' ? req.query.parent_code : null;
+        if (parentCode && (!/^\d+$/.test(parentCode) || ![2, 4, 6, 10].includes(parentCode.length))) {
+            return res.status(400).json({ error: 'Kode wilayah tidak valid.' });
+        }
         let [regions] = await db.query(
             'SELECT code, name, level, parent_code FROM regions WHERE parent_code <=> ? ORDER BY name ASC',
             [parentCode]
@@ -334,7 +395,20 @@ app.get('/api/regions', verifyToken, checkRole(['volunteer']), async (req, res) 
 // ==========================================
 // 4. VOLUNTEER & ADMIN: Training Data AI
 // ==========================================
-app.post('/api/volunteer/training', verifyToken, checkRole(['volunteer']), upload.single('photo'), async (req, res) => {
+function handleTrainingUpload(req, res, next) {
+    trainingUpload.single('photo')(req, res, (error) => {
+        if (!error) return next();
+        if (error.code === 'LIMIT_FILE_SIZE') {
+            return res.status(413).json({ code: error.code, error: 'Ukuran foto maksimal 5 MB.' });
+        }
+        if (error.code === 'INVALID_FILE_TYPE') {
+            return res.status(415).json({ code: error.code, error: error.message });
+        }
+        return res.status(400).json({ code: 'UPLOAD_INVALID', error: 'Foto tidak dapat diunggah.' });
+    });
+}
+
+app.post('/api/volunteer/training', verifyToken, checkRole(['volunteer']), handleTrainingUpload, async (req, res) => {
     // Tambahkan gender di req.body
     const { region_code, gender, height_cm, weight_kg, head_circ_cm, arm_circ_cm, manual_label, notes } = req.body;
     const measurements = [height_cm, weight_kg, head_circ_cm, arm_circ_cm].map((value) => { if (value === undefined || value === null || String(value).trim() === '') return null; const number = Number(value); return Number.isFinite(number) && number >= 0 ? number : null; });

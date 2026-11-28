@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from "react";
 import { Upload, CheckCircle2, AlertCircle, Image as ImageIcon } from "lucide-react";
-import { apiUrl } from "../../lib/api";
+import { aiApiUrl, apiUrl } from "../../lib/api";
 
 type Region = { code: string; name: string; level: "province" | "city" | "district" | "village"; parent_code: string | null };
 
@@ -23,7 +23,9 @@ export default function TrainingDataPage() {
   const [districtCode, setDistrictCode] = useState("");
   const [villageCode, setVillageCode] = useState("");
   const [loading, setLoading] = useState<boolean>(false);
+  const [validatingPhoto, setValidatingPhoto] = useState<boolean>(false);
   const [message, setMessage] = useState<{ type: "success" | "error"; text: string } | null>(null);
+  const photoValidationRequest = React.useRef(0);
 
   useEffect(() => {
     const session = JSON.parse(localStorage.getItem("stuntrack_session") || "{}");
@@ -39,17 +41,58 @@ export default function TrainingDataPage() {
     setter(Array.isArray(data) ? data : []);
   }
 
-  function handlePhotoChange(e: React.ChangeEvent<HTMLInputElement>) {
+  async function handlePhotoChange(e: React.ChangeEvent<HTMLInputElement>) {
     if (e.target.files && e.target.files[0]) {
       const file = e.target.files[0];
+      const requestId = photoValidationRequest.current + 1;
+      photoValidationRequest.current = requestId;
+      const allowedTypes = ["image/png", "image/jpeg", "image/webp"];
+      const allowedExtensions = /\.(png|jpe?g|webp)$/i;
+      if (!allowedTypes.includes(file.type) || !allowedExtensions.test(file.name)) {
+        e.target.value = "";
+        setMessage({ type: "error", text: "Format foto harus PNG, JPG, JPEG, atau WEBP." });
+        return;
+      }
+      if (file.size > 5 * 1024 * 1024) {
+        e.target.value = "";
+        setMessage({ type: "error", text: "Ukuran foto maksimal 5 MB." });
+        return;
+      }
       setPhoto(file);
       setPreview(URL.createObjectURL(file));
+      setMessage(null);
+      setValidatingPhoto(true);
+
+      try {
+        const validationForm = new FormData();
+        validationForm.append("image", file);
+        const response = await fetch(aiApiUrl("/validate-image"), { method: "POST", body: validationForm });
+        const result = (await response.json().catch(() => ({}))) as { valid?: boolean; error?: string; invalid_image?: boolean };
+        if (requestId !== photoValidationRequest.current) return;
+        if (!response.ok || !result.valid || result.invalid_image) {
+          throw new Error("Foto belum dapat diverifikasi sebagai foto bayi/balita. Gunakan foto bayi/balita yang terlihat jelas dan tidak terlalu terpotong.");
+        }
+      } catch (validationError) {
+        if (requestId !== photoValidationRequest.current) return;
+        setPhoto(null);
+        setPreview(null);
+        e.target.value = "";
+        setMessage({
+          type: "error",
+          text: validationError instanceof TypeError
+            ? "Tidak dapat memvalidasi foto. Pastikan ai-service sedang berjalan."
+            : validationError instanceof Error ? validationError.message : "Foto belum dapat diverifikasi sebagai foto bayi/balita.",
+        });
+      } finally {
+        if (requestId === photoValidationRequest.current) setValidatingPhoto(false);
+      }
     }
   }
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
     if (!photo) return setMessage({ type: "error", text: "Silakan pilih foto bayi terlebih dahulu." });
+    if (validatingPhoto) return setMessage({ type: "error", text: "Tunggu sampai foto selesai divalidasi AI." });
     
     setLoading(true);
     setMessage(null);
@@ -106,7 +149,7 @@ export default function TrainingDataPage() {
       <div className="rounded-2xl border border-[#e3eaf2] bg-white p-6 shadow-sm sm:p-8">
         <h2 className="text-2xl font-black text-[#303b45]">Upload Training Data AI</h2>
         <p className="mt-1 text-sm text-[#71838d]">
-          Kontribusi Anda membantu meningkatkan akurasi pendeteksian stunting pada model AI StunTrack.
+          Kontribusi Anda membantu meningkatkan kualitas dataset AI StunTrack.
         </p>
 
         {message && (
@@ -122,22 +165,23 @@ export default function TrainingDataPage() {
           {/* FOTO */}
           <div>
             <label className="mb-2 block text-sm font-bold text-[#303b45]">Foto Bayi / Balita *</label>
-            <div className="flex flex-col items-center justify-center rounded-2xl border-2 border-dashed border-[#d1dbe5] p-6 transition hover:border-[#1c5fbd]">
+            <div onClick={() => { if (!photo) document.getElementById("training-photo-input")?.click(); }} className="flex min-h-48 cursor-pointer flex-col items-center justify-center rounded-2xl border-2 border-dashed border-[#d1dbe5] p-6 transition hover:border-[#1c5fbd]">
               {preview ? (
                 <div className="relative w-full max-w-xs text-center">
-                  <img src={preview} alt="Preview" className="mx-auto max-h-48 rounded-lg object-cover" />
-                  <button type="button" onClick={() => { setPhoto(null); setPreview(null); }} className="mt-3 text-xs font-bold text-red-500 hover:underline">
+                  <img src={preview} alt="Preview" className={`mx-auto max-h-48 rounded-lg object-cover ${validatingPhoto ? "opacity-50" : ""}`} />
+                  {validatingPhoto && <p className="mt-2 text-xs font-bold text-[#1c5fbd]">Memeriksa foto bayi dengan AI...</p>}
+                  {!validatingPhoto && <button type="button" onClick={() => { photoValidationRequest.current += 1; setPhoto(null); setPreview(null); }} className="mt-3 text-xs font-bold text-red-500 hover:underline">
                     Hapus & ganti foto
-                  </button>
+                  </button>}
                 </div>
               ) : (
-                <label className="flex cursor-pointer flex-col items-center">
+                <div className="flex flex-col items-center">
                   <div className="mb-2 grid h-12 w-12 place-items-center rounded-full bg-[#eaf2ff] text-[#1c5fbd]">
                     <ImageIcon size={24} />
                   </div>
                   <span className="text-sm font-bold text-[#1c5fbd]">Klik untuk upload foto</span>
-                  <input type="file" accept="image/*" onChange={handlePhotoChange} className="hidden" />
-                </label>
+                  <input id="training-photo-input" type="file" accept=".png,.jpg,.jpeg,.webp,image/png,image/jpeg,image/webp" onClick={(event) => event.stopPropagation()} onChange={(event) => { void handlePhotoChange(event); }} className="hidden" />
+                </div>
               )}
             </div>
           </div>
@@ -204,9 +248,9 @@ export default function TrainingDataPage() {
             <textarea rows={3} value={notes} onChange={(e) => setNotes(e.target.value)} placeholder="Contoh: Balita di Desa X, umur 12 bulan..." className="w-full rounded-xl border border-[#d1dbe5] bg-white p-4 text-sm font-semibold text-[#303b45] focus:border-[#1c5fbd] focus:outline-none" />
           </div>
 
-          <button type="submit" disabled={loading} className="flex w-full items-center justify-center gap-2 rounded-xl bg-[#1c5fbd] py-3.5 text-sm font-bold text-white transition hover:bg-[#154b96] disabled:opacity-50">
+          <button type="submit" disabled={loading || validatingPhoto} className="flex w-full items-center justify-center gap-2 rounded-xl bg-[#1c5fbd] py-3.5 text-sm font-bold text-white transition hover:bg-[#154b96] disabled:opacity-50">
             <Upload size={18} />
-            {loading ? "Mengunggah..." : "Submit Training Data"}
+            {loading ? "Mengunggah..." : validatingPhoto ? "Memvalidasi foto..." : "Submit Training Data"}
           </button>
         </form>
       </div>

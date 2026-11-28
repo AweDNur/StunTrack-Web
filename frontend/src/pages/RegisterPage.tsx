@@ -1,10 +1,12 @@
-import { FormEvent, useState } from "react";
+import { FormEvent, useEffect, useRef, useState } from "react";
 import {
+  AlertCircle,
   ArrowLeft,
   CheckCircle2,
   HeartHandshake,
   LockKeyhole,
   Mail,
+  X,
   User,
   Users,
 } from "lucide-react";
@@ -29,13 +31,33 @@ function RegisterPage() {
   const navigate = useNavigate();
   const [role, setRole] = useState<Role>("orang_tua");
   const [isSubmitting, setIsSubmitting] = useState(false);
-  const [error, setError] = useState("");
-  const [success, setSuccess] = useState("");
+  const [toast, setToast] = useState({ visible: false, leaving: false, type: "success" as "success" | "error", message: "" });
+  const toastTimers = useRef<number[]>([]);
+
+  function clearToastTimers() {
+    toastTimers.current.forEach((timer) => window.clearTimeout(timer));
+    toastTimers.current = [];
+  }
+
+  function showToast(type: "success" | "error", message: string) {
+    clearToastTimers();
+    setToast({ visible: true, leaving: false, type, message });
+    toastTimers.current = [
+      window.setTimeout(() => setToast((current) => ({ ...current, leaving: true })), 4200),
+      window.setTimeout(() => setToast({ visible: false, leaving: false, type: "success", message: "" }), 4700),
+    ];
+  }
+
+  function dismissToast() {
+    clearToastTimers();
+    setToast((current) => ({ ...current, leaving: true }));
+    toastTimers.current = [window.setTimeout(() => setToast({ visible: false, leaving: false, type: "success", message: "" }), 500)];
+  }
+
+  useEffect(() => () => clearToastTimers(), []);
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    setError("");
-    setSuccess("");
     setIsSubmitting(true);
     const formElement = event.currentTarget;
     const form = new FormData(formElement);
@@ -54,11 +76,12 @@ function RegisterPage() {
       });
       const result = (await response.json().catch(() => ({}))) as { message?: string; error?: string };
       if (!response.ok) throw new Error(result.message || result.error || "Pendaftaran belum berhasil. Coba lagi.");
-      setSuccess(result.message || "Akun berhasil dibuat. Selamat datang di StunTrack!");
+      showToast("success", result.message || "Akun berhasil dibuat. Selamat datang di StunTrack!");
       formElement.reset();
       setRole("orang_tua");
     } catch (submitError) {
-      setError(
+      showToast(
+        "error",
         submitError instanceof TypeError
           ? "Tidak dapat terhubung ke server. Pastikan backend StunTrack sedang berjalan di port 3000."
           : submitError instanceof Error
@@ -101,8 +124,6 @@ function RegisterPage() {
                 <label className="grid gap-2 text-sm font-extrabold text-[#405155]" htmlFor="password"><span className="inline-flex items-center gap-2"><LockKeyhole size={17} className="text-[#1c5fbd]" />Password</span><input className="h-12 rounded-lg border border-[#cbd8df] bg-white px-4 font-medium text-[#24313a] outline-none transition placeholder:text-[#9aa8af] focus:border-[#1c5fbd] focus:ring-4 focus:ring-[#1c5fbd]/10" id="password" name="password" type="password" placeholder="Minimal 8 karakter" minLength={8} required /></label>
 
                 <fieldset className="grid gap-2"><legend className="mb-1 text-sm font-extrabold text-[#405155]">Pilih role</legend><div className="grid gap-3 sm:grid-cols-2">{roleOptions.map(({ value, label, description, icon: Icon }) => <label className={`relative cursor-pointer rounded-lg border p-4 transition ${role === value ? "border-[#1c5fbd] bg-[#eef5ff] shadow-[0_0_0_3px_rgba(28,95,189,0.1)]" : "border-[#cbd8df] bg-white hover:border-[#7fa7d9]"}`} key={value}><input className="sr-only" type="radio" name="role" value={value} checked={role === value} onChange={() => setRole(value)} /><Icon className={role === value ? "text-[#1c5fbd]" : "text-[#71838d]"} size={22} /><span className="mt-2 block font-black text-[#303b45]">{label}</span><span className="mt-1 block text-xs leading-relaxed text-[#718087]">{description}</span></label>)}</div></fieldset>
-                {error && <p className="rounded-lg border border-[#f1c5be] bg-[#fff1ee] px-4 py-3 text-sm font-semibold text-[#a43b2c]" role="alert">{error}</p>}
-                {success && <p className="rounded-lg border border-[#b8ded4] bg-[#effaf7] px-4 py-3 text-sm font-semibold text-[#167564]" role="status">{success}</p>}
                 <button className="mt-1 inline-flex h-12 items-center justify-center rounded-lg bg-[#1c5fbd] px-5 font-black text-white shadow-[0_3px_0_#124a98] transition hover:bg-[#174f9d] focus:outline-none focus:ring-4 focus:ring-[#1c5fbd]/25 disabled:cursor-wait disabled:opacity-70" type="submit" disabled={isSubmitting}>{isSubmitting ? "Creating account..." : "Create account"}</button>
               </form>
               <p className="mt-6 text-center text-sm text-[#65747b]">Sudah punya akun? <Link className="font-black text-[#1c5fbd] hover:underline" to="/login">Masuk sekarang</Link></p>
@@ -110,6 +131,7 @@ function RegisterPage() {
           </section>
         </div>
       </section>
+      {toast.visible && <div key={`${toast.type}-${toast.message}`} className={`fixed bottom-6 right-6 z-50 w-[min(460px,calc(100vw-2rem))] overflow-hidden rounded-xl border-2 bg-white p-5 text-[#111827] shadow-[0_12px_35px_rgba(35,63,90,0.22)] ${toast.type === "success" ? "border-[#1E60BD]" : "border-[#d9534f]"} ${toast.leaving ? "toast-exit" : "toast-enter"}`} role={toast.type === "success" ? "status" : "alert"}><div className="flex items-start gap-4"><span className={`grid h-10 w-10 shrink-0 place-items-center rounded-full text-white ${toast.type === "success" ? "bg-[#167564]" : "bg-[#d9534f]"}`}>{toast.type === "success" ? <CheckCircle2 size={22} strokeWidth={3} /> : <AlertCircle size={22} strokeWidth={3} />}</span><p className="flex-1 pt-1 text-base font-black leading-6 text-[#111827]">{toast.message}</p><button type="button" onClick={dismissToast} className="shrink-0 rounded-md p-1 text-[#71838d] transition hover:bg-[#eaf2ff] hover:text-[#1E60BD]" aria-label="Tutup notifikasi"><X size={19} /></button></div><div className="absolute inset-x-0 bottom-0 h-1 bg-[#dceaff]"><span className={`block h-full ${toast.type === "success" ? "bg-[#1E60BD]" : "bg-[#d9534f]"} toast-progress`} /></div></div>}
     </main>
   );
 }

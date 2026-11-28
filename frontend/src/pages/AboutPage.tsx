@@ -3,6 +3,7 @@ import { ArrowLeft, HeartPulse, Loader2 } from "lucide-react";
 import { Link } from "react-router-dom";
 import logo from "../assets/logo-stuntrack.png";
 import { apiUrl } from "../lib/api";
+import { sanitizeHtml } from "../lib/sanitizeHtml";
 
 type AboutSections = {
   main: string;
@@ -54,9 +55,9 @@ export default function AboutPage() {
 
         <div className="px-6 py-10 sm:px-12 sm:py-14">
           {isLoading ? <div className="flex flex-col items-center justify-center py-20 text-[#8a9aa6]"><Loader2 className="mb-4 h-10 w-10 animate-spin text-[#1c5fbd]" /><p className="font-bold">Memuat informasi...</p></div> : <>
-            <section className="border-b border-[#e7dfd7] pb-7"><div className="mb-5 flex items-center gap-4"><div className="grid h-14 w-14 place-items-center rounded-2xl bg-[#eaf2ff] text-[#1c5fbd]"><HeartPulse size={28} /></div><div><h1 className="text-3xl font-black text-[#1d61bc]">About StunTrack</h1><p className="mt-1 font-extrabold uppercase tracking-wide text-sm text-[#657b86]">Informasi & Latar Belakang StunTrack</p></div></div><div className="about-rich-preview prose prose-blue max-w-none text-[#263744]" dangerouslySetInnerHTML={{ __html: sections.main || "<p>Belum ada informasi yang tersedia.</p>" }} /></section>
+            <section className="border-b border-[#e7dfd7] pb-7"><div className="mb-5 flex items-center gap-4"><div className="grid h-14 w-14 place-items-center rounded-2xl bg-[#eaf2ff] text-[#1c5fbd]"><HeartPulse size={28} /></div><div><h1 className="text-3xl font-black text-[#1d61bc]">About StunTrack</h1><p className="mt-1 font-extrabold uppercase tracking-wide text-sm text-[#657b86]">Informasi & Latar Belakang StunTrack</p></div></div><div className="about-rich-preview prose prose-blue max-w-none text-[#263744]" dangerouslySetInnerHTML={{ __html: sanitizeHtml(sections.main || "<p>Belum ada informasi yang tersedia.</p>") }} /></section>
             <nav className="flex flex-wrap justify-center gap-x-7 gap-y-3 border-b border-[#e7dfd7] py-5 text-base font-normal text-[#a04435]">{sectionMeta.map(([id, title]) => <a key={id} href={`#${id}`} className="transition-colors hover:text-[#1c5fbd] hover:underline">{title.toLowerCase()}</a>)}</nav>
-            {sectionMeta.map(([id, title, key]) => <section key={id} id={id} className="scroll-mt-5 border-b border-[#e7dfd7] py-8 last:border-b-0"><h2 className="mb-3 text-xl font-black uppercase tracking-wide text-[#303b45]">{title}</h2><div className="about-rich-preview prose prose-blue max-w-none text-[#405155]" dangerouslySetInnerHTML={{ __html: sections[key] || `<p>Belum ada konten ${title.toLowerCase()}.</p>` }} /></section>)}
+            {sectionMeta.map(([id, title, key]) => <section key={id} id={id} className="scroll-mt-5 border-b border-[#e7dfd7] py-8 last:border-b-0"><h2 className="mb-3 text-xl font-black uppercase tracking-wide text-[#303b45]">{title}</h2><div className="about-rich-preview prose prose-blue max-w-none text-[#405155]" dangerouslySetInnerHTML={{ __html: sanitizeHtml(sections[key] || `<p>Belum ada konten ${title.toLowerCase()}.</p>`) }} /></section>)}
           </>}
         </div>
       </section>
